@@ -5669,6 +5669,19 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         return;
     }
     // ADLP_LOAD_ONLY_KERNEL_END
+
+    // WEX-Test03: observe GT admission without changing it.
+    diagRoot->setProperty("WEXGTDevicePresent", physicalGPU != nullptr);
+    diagRoot->setProperty("WEXSmallGTDetected", display12SmallGTDetected);
+    diagRoot->setProperty("WEXGT2Detected", tglGT2Detected);
+    diagRoot->setProperty("WEXGTDeviceQualified",
+        XELP::display12SmallGTDevice(xeProfile.identity));
+    diagRoot->setProperty("WEXGTProfileOverridden", xeProfile.overridden());
+    diagRoot->setProperty("WEXGTHostOS",
+        XELP::hostOS(XELP::kernelOS(version)));
+    if (physicalGPU)
+        diagRoot->setProperty("WEXGTPCICommand",
+            physicalGPU->configRead16(4), 32);
     // Explicit diagnostic keeps both native drivers blocked even after the
     // mobile family is admitted automatically. Only the bounded readout runs.
     if(xeProfile.mobileDisplay13() && physicalGPU && checkKernelArgument("-wex-adlp-readout") &&
@@ -5714,18 +5727,6 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         return;
     }
 
-    // WEX-Test03: observe GT admission without changing it.
-    diagRoot->setProperty("WEXGTDevicePresent", physicalGPU != nullptr);
-    diagRoot->setProperty("WEXSmallGTDetected", display12SmallGTDetected);
-    diagRoot->setProperty("WEXGT2Detected", tglGT2Detected);
-    diagRoot->setProperty("WEXGTDeviceQualified",
-        XELP::display12SmallGTDevice(xeProfile.identity));
-    diagRoot->setProperty("WEXGTProfileOverridden", xeProfile.overridden());
-    diagRoot->setProperty("WEXGTHostOS",
-        XELP::hostOS(XELP::kernelOS(version)));
-    if (physicalGPU)
-        diagRoot->setProperty("WEXGTPCICommand",
-            physicalGPU->configRead16(4), 32);
     if(((display12SmallGTDetected && XELP::display12SmallGTDevice(xeProfile.identity)) || tglGT2Detected) &&
        !xeProfile.overridden() && physicalGPU &&
        (XELP::hostOS(XELP::kernelOS(version)) || (tglGT2Detected && XELP::kernelOS(version)==XELP::OS::Donor)) && (physicalGPU->configRead16(4)&2)) {
