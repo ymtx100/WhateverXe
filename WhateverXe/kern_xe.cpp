@@ -5667,6 +5667,75 @@ static __attribute__((noinline)) void wexG15Lifecycle(
         root->setProperty(blocked, gtBlocked);
 }
 
+
+// WEX-Test05B1: passive PCI state consistency diagnostics.
+static __attribute__((noinline)) void wexG15PCIStateCheck(
+    IOPCIDevice *pci, bool qualified) {
+
+    if (!checkKernelArgument("-wex-g15-pci-state-check"))
+        return;
+
+    if (!pci || !qualified ||
+        pci->configRead32(0) != 0xA78B8086)
+        return;
+
+    auto root = IORegistryEntry::getRegistryRoot();
+
+    root->setProperty("WEXPCIStateCheckActive", true);
+    root->setProperty("WEXPCIStateValid", false);
+    root->setProperty("WEXPCIStateStable", false);
+
+    const bool inactive = pci->isInactive();
+    root->setProperty("WEXPCIInactive", inactive);
+
+    if (inactive) return;
+
+    UInt8 pmOffset = 0;
+    const auto pm = pci->findPCICapability(0x01, &pmOffset);
+
+    if (!pm || pm == UINT32_MAX ||
+        pmOffset < 0x40 || pmOffset > 0xF8 ||
+        (pmOffset & 3))
+        return;
+
+    const auto pmReg = static_cast<UInt8>(pmOffset + 4);
+
+    const auto commandFirst = pci->configRead16(4);
+    const auto pmcsrFirst = pci->configRead16(pmReg);
+    const bool openFirst = pci->isOpen();
+
+    const auto busy = pci->getBusyState();
+
+    const bool openLast = pci->isOpen();
+    const auto pmcsrLast = pci->configRead16(pmReg);
+    const auto commandLast = pci->configRead16(4);
+    const bool inactiveLast = pci->isInactive();
+
+    const bool valid =
+        commandFirst != UINT16_MAX &&
+        commandLast != UINT16_MAX &&
+        pmcsrFirst != UINT16_MAX &&
+        pmcsrLast != UINT16_MAX &&
+        !inactiveLast;
+
+    const bool stable =
+        valid &&
+        commandFirst == commandLast &&
+        pmcsrFirst == pmcsrLast &&
+        openFirst == openLast;
+
+    root->setProperty("WEXPCIBusyState", busy, 32);
+    root->setProperty("WEXPCICommandFirst", commandFirst, 32);
+    root->setProperty("WEXPCICommandLast", commandLast, 32);
+    root->setProperty("WEXPCIPMCSRFirst", pmcsrFirst, 32);
+    root->setProperty("WEXPCIPMCSRLast", pmcsrLast, 32);
+    root->setProperty("WEXPCIOpenFirst", openFirst);
+    root->setProperty("WEXPCIOpenLast", openLast);
+    root->setProperty("WEXPCIInactiveLast", inactiveLast);
+    root->setProperty("WEXPCIStateValid", valid);
+    root->setProperty("WEXPCIStateStable", stable);
+}
+
 static __attribute__((noinline)) void wexG15MSEPrepare(
     IOPCIDevice *pci, bool qualified) {
 
@@ -5776,7 +5845,7 @@ static __attribute__((noinline)) void wexG15MSEPrepare(
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     auto diagRoot = IORegistryEntry::getRegistryRoot();
-    diagRoot->setProperty("WEXDiagBuild", "WEX-Test05A-Lifecycle");
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test05B1-PCIState");
     diagRoot->setProperty("WEXGTReadoutEntered", false);
     diagRoot->setProperty("WEXMMIOCheckEntered", false);
 
@@ -5839,6 +5908,13 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     if (physicalGPU)
         diagRoot->setProperty("WEXGTPCICommand",
             physicalGPU->configRead16(4), 32);
+    wexG15PCIStateCheck(
+        physicalGPU,
+        display12SmallGTDetected &&
+        XELP::display12SmallGTDevice(xeProfile.identity) &&
+        !xeProfile.overridden() &&
+        XELP::kernelOS(version) == XELP::OS::Tahoe);
+
     // Explicit diagnostic keeps both native drivers blocked even after the
     // mobile family is admitted automatically. Only the bounded readout runs.
     if(xeProfile.mobileDisplay13() && physicalGPU && checkKernelArgument("-wex-adlp-readout") &&
