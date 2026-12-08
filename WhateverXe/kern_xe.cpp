@@ -5642,6 +5642,11 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
 }
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
+    auto diagRoot = IORegistryEntry::getRegistryRoot();
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test03-61b5dac");
+    diagRoot->setProperty("WEXGTReadoutEntered", false);
+    diagRoot->setProperty("WEXMMIOCheckEntered", false);
+
 	// Console geometry handed over by boot.efi (boot_args.Video, immutable, read only). Plane coherence adopts the
 	// GOP plane only if pitch, size, depth and graphics mode agree with it.
 	if (auto pe = reinterpret_cast<PE_state_t *>(patcher.solveSymbol(KernelPatcher::KernelID, "_PE_state"))) {
@@ -5708,13 +5713,34 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         if(map)map->release();
         return;
     }
+
+    // WEX-Test03: observe GT admission without changing it.
+    diagRoot->setProperty("WEXGTDevicePresent", physicalGPU != nullptr);
+    diagRoot->setProperty("WEXSmallGTDetected", display12SmallGTDetected);
+    diagRoot->setProperty("WEXGT2Detected", tglGT2Detected);
+    diagRoot->setProperty("WEXGTDeviceQualified",
+        XELP::display12SmallGTDevice(xeProfile.identity));
+    diagRoot->setProperty("WEXGTProfileOverridden", xeProfile.overridden());
+    diagRoot->setProperty("WEXGTHostOS",
+        XELP::hostOS(XELP::kernelOS(version)));
+    if (physicalGPU)
+        diagRoot->setProperty("WEXGTPCICommand",
+            physicalGPU->configRead16(4), 32);
     if(((display12SmallGTDetected && XELP::display12SmallGTDevice(xeProfile.identity)) || tglGT2Detected) &&
        !xeProfile.overridden() && physicalGPU &&
        (XELP::hostOS(XELP::kernelOS(version)) || (tglGT2Detected && XELP::kernelOS(version)==XELP::OS::Donor)) && (physicalGPU->configRead16(4)&2)) {
+        diagRoot->setProperty("WEXGTReadoutEntered", true);
+
         // Gen12 forcewake/fuse coordinates are shared with the existing reader.
         // GT2 uses the mobile decoder. The small GT has its own capacity
         // check below. The reader only acquires ForceWake and samples state.
         auto map=physicalGPU->mapDeviceMemoryWithRegister(0x10,kIOMapInhibitCache);
+        diagRoot->setProperty("WEXGTBAR0Mapped", map != nullptr);
+        diagRoot->setProperty("WEXGTBAR0Length",
+            static_cast<uint64_t>(map ? map->getLength() : 0), 64);
+        diagRoot->setProperty("WEXGTBAR0AddressValid",
+            map && map->getVirtualAddress());
+
         if(map && map->getVirtualAddress() && map->getLength()==0x1000000) {
             struct IO {
                 volatile uint8_t *base;
@@ -5760,6 +5786,9 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         }
         if(map)map->release();
     }
+
+    diagRoot->setProperty("WEXSmallGTReady", display12SmallGTReady);
+    diagRoot->setProperty("WEXGT2Ready", tglGT2Ready);
     if(!xeProfile.displayAdmitted())return;
     SYSLOG("igfx","Xe display bootstrap physical=%x FB-only=%u",xeProfile.identity,adlpDisplaySelected);
     xelpSelectedGPU=physicalGPU;xelpSelectedProfile=xeProfile;
@@ -5801,9 +5830,18 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
 			// Preserve firmware power/ownership; no MMIO writes. The guarded20G
             // route first qualifies the shared writable BAR map. All-ones FIA
             // reads are unavailable, not connected ports.
+
+            diagRoot->setProperty("WEXMMIOPCICommand",
+                pci->configRead16(4), 32);
 			if (pci->configRead16(4) & 2) {
+                diagRoot->setProperty("WEXMMIOCheckEntered", true);
+
 				auto mmio = pci->mapDeviceMemoryWithRegister(0x10,
                     tglMMIOUCRouted ? 0 : kIOMapReadOnly | kIOMapInhibitCache);
+                diagRoot->setProperty("WEXMMIOBAR0Mapped", mmio != nullptr);
+                diagRoot->setProperty("WEXMMIOBAR0Length",
+                    static_cast<uint64_t>(mmio ? mmio->getLength() : 0), 64);
+
                 if (tglMMIOUCRouted) tglUpdateMMIOMap(mmio);
 				if (mmio) {
 					uint32_t registers[][2] {{0xC4000, 0}, {0x44470, 0},
@@ -14315,6 +14353,50 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			// RPLS_MEMORY_INSTALL_END
 			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && videoRoutingReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheOK &&
                 (!rplsMemoryRequested || RPLSMemory::ready(rplsMemoryReceipt));
+
+            // WEX-Test03: report every original admission condition.
+            uint64_t wexDiagFailedMask = 0;
+            if (!(resourcesReady)) wexDiagFailedMask |= (1ULL << 0);
+            if (!(surfaceABIReady)) wexDiagFailedMask |= (1ULL << 1);
+            if (!(adlnObserved)) wexDiagFailedMask |= (1ULL << 2);
+            if (!(skuReady)) wexDiagFailedMask |= (1ULL << 3);
+            if (!(urbReady)) wexDiagFailedMask |= (1ULL << 4);
+            if (!(videoRoutingReady)) wexDiagFailedMask |= (1ULL << 5);
+            if (!(ccsReady)) wexDiagFailedMask |= (1ULL << 6);
+            if (!(hizReady)) wexDiagFailedMask |= (1ULL << 7);
+            if (!(heapDepthReady)) wexDiagFailedMask |= (1ULL << 8);
+            if (!(blitCopyReady)) wexDiagFailedMask |= (1ULL << 9);
+            if (!(pushWaitReady)) wexDiagFailedMask |= (1ULL << 10);
+            if (!(ccsPSReady)) wexDiagFailedMask |= (1ULL << 11);
+            if (!(ggttOK)) wexDiagFailedMask |= (1ULL << 12);
+            if (!(observed)) wexDiagFailedMask |= (1ULL << 13);
+            if (!(ok)) wexDiagFailedMask |= (1ULL << 14);
+            if (!(gucOK)) wexDiagFailedMask |= (1ULL << 15);
+            if (!(dmaWriteOK)) wexDiagFailedMask |= (1ULL << 16);
+            if (!(hostOK)) wexDiagFailedMask |= (1ULL << 17);
+            if (!(scratchOK)) wexDiagFailedMask |= (1ULL << 18);
+            if (!(blitInitOK)) wexDiagFailedMask |= (1ULL << 19);
+            if (!(tglMMIOUCReady)) wexDiagFailedMask |= (1ULL << 20);
+            if (!(copyOK)) wexDiagFailedMask |= (1ULL << 21);
+            if (!(auxAlignOK)) wexDiagFailedMask |= (1ULL << 22);
+            if (!(iosCCSOK)) wexDiagFailedMask |= (1ULL << 23);
+            if (!(ffModeOK)) wexDiagFailedMask |= (1ULL << 24);
+            if (!(cpsOK)) wexDiagFailedMask |= (1ULL << 25);
+            if (!(flushOK)) wexDiagFailedMask |= (1ULL << 26);
+            if (!(tlbPreparserOK)) wexDiagFailedMask |= (1ULL << 27);
+            if (!(semaphoreTLBOK)) wexDiagFailedMask |= (1ULL << 28);
+            if (!(hangOK)) wexDiagFailedMask |= (1ULL << 29);
+            if (!(recoveryOK)) wexDiagFailedMask |= (1ULL << 30);
+            if (!(completionCacheOK)) wexDiagFailedMask |= (1ULL << 31);
+            if (!((!rplsMemoryRequested || RPLSMemory::ready(rplsMemoryReceipt)))) wexDiagFailedMask |= (1ULL << 32);
+
+            IORegistryEntry::getRegistryRoot()->setProperty(
+                "WEXAcceleratorFailedMask", wexDiagFailedMask, 64);
+            IORegistryEntry::getRegistryRoot()->setProperty(
+                "WEXSmallGTReady", display12SmallGTReady);
+            IORegistryEntry::getRegistryRoot()->setProperty(
+                "WEXMMIOUCReady", tglMMIOUCReady);
+
 			// r201: resource/copy diagnostics are absent, not admission requirements.
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLResourceDiagnosticsRemoved",true);
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLAcceleratorAdmissionReady", tglAcceleratorReady);
