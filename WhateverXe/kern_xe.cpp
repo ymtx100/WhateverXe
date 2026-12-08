@@ -5845,7 +5845,7 @@ static __attribute__((noinline)) void wexG15MSEPrepare(
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     auto diagRoot = IORegistryEntry::getRegistryRoot();
-    diagRoot->setProperty("WEXDiagBuild", "WEX-Test05B1-PCIState");
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test06C4-EarlyPCI");
     diagRoot->setProperty("WEXGTReadoutEntered", false);
     diagRoot->setProperty("WEXMMIOCheckEntered", false);
 

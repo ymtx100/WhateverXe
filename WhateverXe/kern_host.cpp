@@ -51,10 +51,102 @@ void XeHost::init() {
  XeDataAccess::init();
  g15KbdWakeInit();
 }
+#ifdef KERNEL
+// WEX-Test06C4: passive early PCI diagnostics.
+static __attribute__((noinline)) void wexG15EarlyPCI(
+    IOPCIDevice *pci) {
+
+    char arg[8] {};
+    if (!PE_parse_boot_argn(
+            "-wex-g15-early-pci", arg, sizeof(arg)))
+        return;
+
+    auto root = IORegistryEntry::getRegistryRoot();
+
+    root->setProperty("WEXEarlyPCIEntered", true);
+    root->setProperty("WEXEarlyPCIValid", false);
+    root->setProperty("WEXEarlyPCIStable", false);
+
+    if (!pci || pci->isInactive())
+        return;
+
+    if (pci->configRead32(0) != 0xA78B8086)
+        return;
+
+    root->setProperty("WEXEarlyPCIDeviceQualified", true);
+
+    UInt8 pmOffset = 0;
+    const auto pm = pci->findPCICapability(0x01, &pmOffset);
+
+    if (!pm || pm == UINT32_MAX ||
+        pmOffset < 0x40 || pmOffset > 0xF8 ||
+        (pmOffset & 3))
+        return;
+
+    const auto pmReg = static_cast<UInt8>(pmOffset + 4);
+
+    const auto command = pci->configRead16(4);
+    const auto pmcsr = pci->configRead16(pmReg);
+    const auto barLow = pci->configRead32(0x10);
+    const auto barHigh = pci->configRead32(0x14);
+    const bool opened = pci->isOpen();
+
+    const bool openLast = pci->isOpen();
+    const auto barHighLast = pci->configRead32(0x14);
+    const auto barLowLast = pci->configRead32(0x10);
+    const auto pmcsrLast = pci->configRead16(pmReg);
+    const auto commandLast = pci->configRead16(4);
+    const bool inactive = pci->isInactive();
+
+    const bool valid =
+        !inactive &&
+        command != UINT16_MAX &&
+        commandLast != UINT16_MAX &&
+        pmcsr != UINT16_MAX &&
+        pmcsrLast != UINT16_MAX &&
+        barLow != UINT32_MAX &&
+        barHigh != UINT32_MAX &&
+        barLowLast != UINT32_MAX &&
+        barHighLast != UINT32_MAX &&
+        (barLow & 7U) == 4U;
+
+    const bool stable =
+        valid &&
+        command == commandLast &&
+        pmcsr == pmcsrLast &&
+        barLow == barLowLast &&
+        barHigh == barHighLast &&
+        opened == openLast;
+
+    const uint64_t bar =
+        (static_cast<uint64_t>(barHigh) << 32) |
+        (barLow & 0xFFFFFFF0U);
+
+    root->setProperty("WEXEarlyPCICommand", command, 32);
+    root->setProperty("WEXEarlyPCICommandLast", commandLast, 32);
+    root->setProperty("WEXEarlyPCIPMCSR", pmcsr, 32);
+    root->setProperty("WEXEarlyPCIPMCSRLast", pmcsrLast, 32);
+    root->setProperty("WEXEarlyPCIBAR0Low", barLow, 32);
+    root->setProperty("WEXEarlyPCIBAR0High", barHigh, 32);
+    root->setProperty("WEXEarlyPCIBAR0", bar, 64);
+    root->setProperty("WEXEarlyPCIOpen", opened);
+    root->setProperty("WEXEarlyPCIOpenLast", openLast);
+    root->setProperty("WEXEarlyPCIInactive", inactive);
+    root->setProperty("WEXEarlyPCIValid", valid);
+    root->setProperty("WEXEarlyPCIStable", stable);
+}
+
+#endif
+
 void XeHost::captureFirmware() {
  auto info=DeviceInfo::create();if(!info)return;
  auto gpu=OSDynamicCast(IOPCIDevice,info->videoBuiltin);
- if(gpu && WIOKit::awaitPublishing(gpu))xe.captureFirmware(gpu,XELP::deviceProfile(gpu));
+ if(gpu && WIOKit::awaitPublishing(gpu)) {
+#ifdef KERNEL
+  wexG15EarlyPCI(gpu);
+#endif
+  xe.captureFirmware(gpu,XELP::deviceProfile(gpu));
+ }
  DeviceInfo::deleter(info);
 }
 void XeHost::processKernel(KernelPatcher &patcher) {
