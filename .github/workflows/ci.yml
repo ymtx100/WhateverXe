@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, wex-test03-diagnostics]
     tags: ['*']
   pull_request:
   workflow_dispatch:
