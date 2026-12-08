@@ -5643,6 +5643,30 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
 
 
 // WEX-Test04: opt-in PCI MSE experiment for physical A78B.
+
+// WEX-Test05A: passive PCI lifecycle observations.
+static __attribute__((noinline)) void wexG15Lifecycle(
+    IOService *provider, const char *entered,
+    const char *command, const char *opened,
+    const char *blocked, bool gtBlocked) {
+
+    if (!checkKernelArgument("-wex-g15-lifecycle"))
+        return;
+
+    auto pci = OSDynamicCast(IOPCIDevice, provider);
+    if (!pci || pci->configRead32(0) != 0xA78B8086)
+        return;
+
+    auto root = IORegistryEntry::getRegistryRoot();
+
+    root->setProperty(entered, true);
+    root->setProperty(command, pci->configRead16(4), 32);
+    root->setProperty(opened, pci->isOpen());
+
+    if (blocked)
+        root->setProperty(blocked, gtBlocked);
+}
+
 static __attribute__((noinline)) void wexG15MSEPrepare(
     IOPCIDevice *pci, bool qualified) {
 
@@ -5752,7 +5776,7 @@ static __attribute__((noinline)) void wexG15MSEPrepare(
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     auto diagRoot = IORegistryEntry::getRegistryRoot();
-    diagRoot->setProperty("WEXDiagBuild", "WEX-Test04-MSE");
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test05A-Lifecycle");
     diagRoot->setProperty("WEXGTReadoutEntered", false);
     diagRoot->setProperty("WEXMMIOCheckEntered", false);
 
@@ -5785,6 +5809,23 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         XELP::display12SmallGTDevice(xeProfile.identity) &&
         !xeProfile.overridden() &&
         XELP::kernelOS(version) == XELP::OS::Tahoe);
+
+
+    if (checkKernelArgument("-wex-g15-lifecycle") &&
+        physicalGPU &&
+        physicalGPU->configRead32(0) == 0xA78B8086) {
+
+        diagRoot->setProperty("WEXLifecycleActive", true);
+        diagRoot->setProperty("WEXFBStartEntered", false);
+        diagRoot->setProperty("WEXAccelProbeEntered", false);
+        diagRoot->setProperty("WEXAccelStartEntered", false);
+
+        wexG15Lifecycle(physicalGPU,
+            "WEXPCIInitialEntered",
+            "WEXPCIInitialCommand",
+            "WEXPCIInitialOpen",
+            nullptr, false);
+    }
 
     // WEX-Test03: observe GT admission without changing it.
     diagRoot->setProperty("WEXGTDevicePresent", physicalGPU != nullptr);
@@ -16703,6 +16744,16 @@ bool XE::adlsPrepareBoot(IOService *provider) {
 }
 
 bool XE::wrapTGLFramebufferStart(IOService *that, IOService *provider) {
+
+#ifdef KERNEL
+    wexG15Lifecycle(provider,
+        "WEXFBStartEntered",
+        "WEXFBStartPCICommand",
+        "WEXFBStartPCIOpen",
+        "WEXFBStartGTBlocked",
+        callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady);
+#endif
+
  if((callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady) ||
     (callbackXE->adlsDisplaySelected && !callbackXE->adlsDisplayHooksReady)) {
   that->setProperty(callbackXE->adlsDisplaySelected?"ADLSFramebufferPrerequisitesMissing":"XELPSmallGTPrerequisitesMissing",true);return false;
@@ -16860,6 +16911,16 @@ uint32_t XE::wrapTGLLaneMask(void *port) {
 }
 
 bool XE::wrapTGLAcceleratorStart(IOService *that, IOService *provider) {
+
+#ifdef KERNEL
+    wexG15Lifecycle(provider,
+        "WEXAccelStartEntered",
+        "WEXAccelStartPCICommand",
+        "WEXAccelStartPCIOpen",
+        "WEXAccelStartGTBlocked",
+        callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady);
+#endif
+
  if((callbackXE->tglGT2Detected && !callbackXE->tglGT2Ready) ||
     (callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady) ||
     (callbackXE->adlsDisplaySelected && (!callbackXE->adlsDisplayHooksReady ||
@@ -17393,6 +17454,16 @@ void XE::tglObserveAccelerator(IOService *that, uint32_t stage, bool done, uint6
 }
 
 IOService *XE::wrapTGLAcceleratorProbe(IOService *that, IOService *provider, SInt32 *score) {
+
+#ifdef KERNEL
+    wexG15Lifecycle(provider,
+        "WEXAccelProbeEntered",
+        "WEXAccelProbePCICommand",
+        "WEXAccelProbePCIOpen",
+        "WEXAccelProbeGTBlocked",
+        callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady);
+#endif
+
  if((callbackXE->tglGT2Detected && !callbackXE->tglGT2Ready) ||
     (callbackXE->display12SmallGTDetected && !callbackXE->display12SmallGTReady) ||
     (callbackXE->adlsDisplaySelected && !callbackXE->adlsDisplayHooksReady))return nullptr;
