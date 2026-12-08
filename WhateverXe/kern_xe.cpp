@@ -5641,9 +5641,118 @@ bool XE::xelpInstallHostRPS(KernelPatcher &patcher,size_t index,mach_vm_address_
     return ready;
 }
 
+
+// WEX-Test04: opt-in PCI MSE experiment for physical A78B.
+static __attribute__((noinline)) void wexG15MSEPrepare(
+    IOPCIDevice *pci, bool qualified) {
+
+    const bool enable = checkKernelArgument("-wex-g15-mse");
+    const bool inspect = checkKernelArgument("-wex-g15-mse-check");
+
+    if (!enable && !inspect) return;
+
+    auto root = IORegistryEntry::getRegistryRoot();
+
+    root->setProperty("WEXMSERequested", enable);
+    root->setProperty("WEXMSEInspectOnly", inspect);
+    root->setProperty("WEXMSEAttempted", false);
+    root->setProperty("WEXMSEEnabled", false);
+    root->setProperty("WEXMSEStage", 1ULL, 32);
+
+    const bool deviceOK = pci && qualified &&
+        pci->configRead32(0) == 0xA78B8086;
+
+    root->setProperty("WEXMSEDeviceQualified", deviceOK);
+    if (!deviceOK) return;
+
+    const auto before = pci->configRead16(4);
+    root->setProperty("WEXMSECommandBefore", before, 32);
+
+    if (before == UINT16_MAX) return;
+
+    root->setProperty("WEXMSEStage", 2ULL, 32);
+
+    UInt8 pmOffset = 0;
+    const auto pm = pci->findPCICapability(0x01, &pmOffset);
+
+    root->setProperty("WEXMSEPMCapability", pmOffset, 32);
+
+    if (!pm || pm == UINT32_MAX ||
+        pmOffset < 0x40 || pmOffset > 0xF8 ||
+        (pmOffset & 3)) return;
+
+    const auto pmcsr = pci->configRead16(
+        static_cast<UInt8>(pmOffset + 4));
+
+    const bool d0 = pmcsr != UINT16_MAX &&
+        (pmcsr & 3) == 0;
+
+    root->setProperty("WEXMSEPMCSR", pmcsr, 32);
+    root->setProperty("WEXMSEPowerD0", d0);
+
+    if (!d0) return;
+
+    root->setProperty("WEXMSEStage", 3ULL, 32);
+
+    const auto lo = pci->configRead32(0x10);
+    const auto hi = pci->configRead32(0x14);
+
+    if (lo == UINT32_MAX || hi == UINT32_MAX ||
+        (lo & 1) || (lo & 6) != 4) return;
+
+    const uint64_t base =
+        (static_cast<uint64_t>(hi) << 32) |
+        (lo & ~0xFU);
+
+    auto bar = pci->getDeviceMemoryWithRegister(0x10);
+    if (!bar) return;
+
+    IOByteCount contiguous = 0;
+    const auto physical = bar->getPhysicalSegment(
+        0, &contiguous, kIOMemoryMapperNone);
+
+    uint32_t first = 0, end = 0;
+
+    const bool barOK = XELPMemory::mmioPages(
+        base, physical, bar->getLength(),
+        contiguous, first, end);
+
+    root->setProperty("WEXMSEBAR0Address", base, 64);
+    root->setProperty("WEXMSEBAR0Physical", physical, 64);
+    root->setProperty("WEXMSEBAR0Length", bar->getLength(), 64);
+    root->setProperty("WEXMSEBAR0Contiguous", contiguous, 64);
+    root->setProperty("WEXMSEBAR0Valid", barOK);
+
+    if (!barOK) return;
+
+    root->setProperty("WEXMSEStage", 4ULL, 32);
+
+    // Inspect-only takes precedence if both flags are present.
+    if (inspect || !enable) return;
+
+    // Recheck state immediately before changing PCI command.
+    if (pci->configRead16(
+            static_cast<UInt8>(pmOffset + 4)) != pmcsr ||
+        pci->configRead16(4) != before ||
+        before != 0x0004) return;
+
+    root->setProperty("WEXMSEAttempted", true);
+
+    const bool previous = pci->setMemoryEnable(true);
+    const auto after = pci->configRead16(4);
+
+    root->setProperty("WEXMSEPreviousState", previous);
+    root->setProperty("WEXMSECommandAfter", after, 32);
+    root->setProperty("WEXMSEEnabled", after == 0x0006);
+    root->setProperty("WEXMSEStage", 5ULL, 32);
+
+    SYSLOG("igfx", "WEX-Test04 MSE before=%x after=%x previous=%u",
+        before, after, previous);
+}
+
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     auto diagRoot = IORegistryEntry::getRegistryRoot();
-    diagRoot->setProperty("WEXDiagBuild", "WEX-Test03-61b5dac");
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test04-MSE");
     diagRoot->setProperty("WEXGTReadoutEntered", false);
     diagRoot->setProperty("WEXMMIOCheckEntered", false);
 
@@ -5669,6 +5778,13 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         return;
     }
     // ADLP_LOAD_ONLY_KERNEL_END
+
+    // WEX-Test04: preserve all original GT admission guards.
+    wexG15MSEPrepare(physicalGPU,
+        display12SmallGTDetected &&
+        XELP::display12SmallGTDevice(xeProfile.identity) &&
+        !xeProfile.overridden() &&
+        XELP::kernelOS(version) == XELP::OS::Tahoe);
 
     // WEX-Test03: observe GT admission without changing it.
     diagRoot->setProperty("WEXGTDevicePresent", physicalGPU != nullptr);
