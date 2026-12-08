@@ -88,6 +88,7 @@ public:
 
 private:
     bool adlpLoadOnly {};
+    bool g15MSEIsolation {};
     bool processADLPLoadOnly(KernelPatcher &,size_t,mach_vm_address_t,size_t);
     static IOService *rejectADLPFramebufferProbe(IOService *,IOService *,SInt32 *);
     static IOService *rejectADLPAcceleratorProbe(IOService *,IOService *,SInt32 *);

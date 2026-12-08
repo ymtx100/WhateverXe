@@ -5845,7 +5845,7 @@ static __attribute__((noinline)) void wexG15MSEPrepare(
 
 void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
     auto diagRoot = IORegistryEntry::getRegistryRoot();
-    diagRoot->setProperty("WEXDiagBuild", "WEX-Test06C4-EarlyPCI");
+    diagRoot->setProperty("WEXDiagBuild", "WEX-Test06D1A-Isolation");
     diagRoot->setProperty("WEXGTReadoutEntered", false);
     diagRoot->setProperty("WEXMMIOCheckEntered", false);
 
@@ -5871,6 +5871,28 @@ void XE::processKernel(KernelPatcher &patcher, DeviceInfo *info) {
         return;
     }
     // ADLP_LOAD_ONLY_KERNEL_END
+
+#ifdef KERNEL
+    g15MSEIsolation =
+        checkKernelArgument("-wex-g15-mse-isolation") &&
+        physicalGPU &&
+        physicalGPU->configRead32(0) == 0xA78B8086 &&
+        display12SmallGTDetected &&
+        XELP::display12SmallGTDevice(xeProfile.identity) &&
+        !xeProfile.overridden() &&
+        XELP::kernelOS(version) == XELP::OS::Tahoe;
+
+    if (g15MSEIsolation) {
+        diagRoot->setProperty("WEXD1AIsolationActive", true);
+        diagRoot->setProperty("WEXD1APCIWriteAttempted", false);
+        diagRoot->setProperty("WEXD1AFramebufferBarrierReady", false);
+        diagRoot->setProperty("WEXD1AAcceleratorBarrierReady", false);
+        diagRoot->setProperty("WEXD1ACommand",
+            physicalGPU->configRead16(4), 32);
+        diagRoot->setProperty("WEXD1AKernelInitSkipped", true);
+        return;
+    }
+#endif
 
     // WEX-Test04: preserve all original GT admission guards.
     wexG15MSEPrepare(physicalGPU,
@@ -6117,6 +6139,9 @@ bool XE::isIntelFramebuffer(size_t index) const {
 }
 
 bool XE::requiresIntelProvider() const {
+    #ifdef KERNEL
+    if (g15MSEIsolation) return false;
+#endif
     return !adlpLoadOnly && (tglRequested || display13FramebufferRequested);
 }
 
@@ -6125,12 +6150,31 @@ bool XE::isIntelProvider(size_t index) const {
 }
 
 bool XE::processKext(KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
+
     // No full donor patch set or native display/GT dispatcher in this stage.
     if(adlpLoadOnly) {
         if(index==kextIntelTGL.loadIndex || index==kextIntelTGLFb.loadIndex)
             return processADLPLoadOnly(patcher,index,address,size);
         return false;
     }
+#ifdef KERNEL
+    if (g15MSEIsolation) {
+        const bool fb = index == kextIntelTGLFb.loadIndex;
+        const bool gt = index == kextIntelTGL.loadIndex;
+
+        if (!fb && !gt) return false;
+
+        const bool ready =
+            processADLPLoadOnly(patcher,index,address,size);
+
+        IORegistryEntry::getRegistryRoot()->setProperty(
+            fb ? "WEXD1AFramebufferBarrierReady" :
+                 "WEXD1AAcceleratorBarrierReady", ready);
+
+        return ready;
+    }
+#endif
+
     if(isIntelProvider(index)) {
         const auto probe=patcher.solveSymbol<mach_vm_address_t>(index,"__ZN17AppleIntelPortHAL13probePortModeEv",address,size);
         patcher.clearError();
@@ -13013,7 +13057,11 @@ bool XE::processADLPLoadOnly(KernelPatcher &patcher,size_t index,mach_vm_address
     const uint8_t startHead[]={0x55,0x48,0x89,0xe5};
     auto p=patcher.solveSymbol<mach_vm_address_t>(index,probe,address,size);
     auto q=patcher.solveSymbol<mach_vm_address_t>(index,start,address,size);patcher.clearError();
-    bool ready=(adlpLoadOnly || (adlpDisplaySelected && !fb)) && (fb || index==kextIntelTGL.loadIndex) && size>probeOffset+32 && size>startOffset+32 &&
+    bool ready=(adlpLoadOnly ||
+#ifdef KERNEL
+        g15MSEIsolation ||
+#endif
+        (adlpDisplaySelected && !fb)) && (fb || index==kextIntelTGL.loadIndex) && size>probeOffset+32 && size>startOffset+32 &&
         p==address+probeOffset && q==address+startOffset &&
         !memcmp(reinterpret_cast<void *>(p),fb?fbHead:gtHead,sizeof(gtHead)) &&
         !memcmp(reinterpret_cast<void *>(q),startHead,sizeof(startHead));
