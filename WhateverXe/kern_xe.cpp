@@ -14355,48 +14355,6 @@ bool XE::processTGLAccelerator(KernelPatcher &patcher, size_t index, mach_vm_add
 			tglAcceleratorReady = resourcesReady && surfaceABIReady && adlnObserved && skuReady && urbReady && videoRoutingReady && ccsReady && hizReady && heapDepthReady && blitCopyReady && pushWaitReady && ccsPSReady && ggttOK && observed && ok && gucOK && dmaWriteOK && hostOK && scratchOK && blitInitOK && tglMMIOUCReady && copyOK && auxAlignOK && iosCCSOK && ffModeOK && cpsOK && flushOK && tlbPreparserOK && semaphoreTLBOK && hangOK && recoveryOK && completionCacheOK &&
                 (!rplsMemoryRequested || RPLSMemory::ready(rplsMemoryReceipt));
 
-            // WEX-Test03: report every original admission condition.
-            uint64_t wexDiagFailedMask = 0;
-            if (!(resourcesReady)) wexDiagFailedMask |= (1ULL << 0);
-            if (!(surfaceABIReady)) wexDiagFailedMask |= (1ULL << 1);
-            if (!(adlnObserved)) wexDiagFailedMask |= (1ULL << 2);
-            if (!(skuReady)) wexDiagFailedMask |= (1ULL << 3);
-            if (!(urbReady)) wexDiagFailedMask |= (1ULL << 4);
-            if (!(videoRoutingReady)) wexDiagFailedMask |= (1ULL << 5);
-            if (!(ccsReady)) wexDiagFailedMask |= (1ULL << 6);
-            if (!(hizReady)) wexDiagFailedMask |= (1ULL << 7);
-            if (!(heapDepthReady)) wexDiagFailedMask |= (1ULL << 8);
-            if (!(blitCopyReady)) wexDiagFailedMask |= (1ULL << 9);
-            if (!(pushWaitReady)) wexDiagFailedMask |= (1ULL << 10);
-            if (!(ccsPSReady)) wexDiagFailedMask |= (1ULL << 11);
-            if (!(ggttOK)) wexDiagFailedMask |= (1ULL << 12);
-            if (!(observed)) wexDiagFailedMask |= (1ULL << 13);
-            if (!(ok)) wexDiagFailedMask |= (1ULL << 14);
-            if (!(gucOK)) wexDiagFailedMask |= (1ULL << 15);
-            if (!(dmaWriteOK)) wexDiagFailedMask |= (1ULL << 16);
-            if (!(hostOK)) wexDiagFailedMask |= (1ULL << 17);
-            if (!(scratchOK)) wexDiagFailedMask |= (1ULL << 18);
-            if (!(blitInitOK)) wexDiagFailedMask |= (1ULL << 19);
-            if (!(tglMMIOUCReady)) wexDiagFailedMask |= (1ULL << 20);
-            if (!(copyOK)) wexDiagFailedMask |= (1ULL << 21);
-            if (!(auxAlignOK)) wexDiagFailedMask |= (1ULL << 22);
-            if (!(iosCCSOK)) wexDiagFailedMask |= (1ULL << 23);
-            if (!(ffModeOK)) wexDiagFailedMask |= (1ULL << 24);
-            if (!(cpsOK)) wexDiagFailedMask |= (1ULL << 25);
-            if (!(flushOK)) wexDiagFailedMask |= (1ULL << 26);
-            if (!(tlbPreparserOK)) wexDiagFailedMask |= (1ULL << 27);
-            if (!(semaphoreTLBOK)) wexDiagFailedMask |= (1ULL << 28);
-            if (!(hangOK)) wexDiagFailedMask |= (1ULL << 29);
-            if (!(recoveryOK)) wexDiagFailedMask |= (1ULL << 30);
-            if (!(completionCacheOK)) wexDiagFailedMask |= (1ULL << 31);
-            if (!((!rplsMemoryRequested || RPLSMemory::ready(rplsMemoryReceipt)))) wexDiagFailedMask |= (1ULL << 32);
-
-            IORegistryEntry::getRegistryRoot()->setProperty(
-                "WEXAcceleratorFailedMask", wexDiagFailedMask, 64);
-            IORegistryEntry::getRegistryRoot()->setProperty(
-                "WEXSmallGTReady", display12SmallGTReady);
-            IORegistryEntry::getRegistryRoot()->setProperty(
-                "WEXMMIOUCReady", tglMMIOUCReady);
 
 			// r201: resource/copy diagnostics are absent, not admission requirements.
 			IORegistryEntry::getRegistryRoot()->setProperty("TGLResourceDiagnosticsRemoved",true);
